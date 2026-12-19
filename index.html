@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>3D Traffic Police Bike Chase</title>
+  <style>
+    body { margin: 0; overflow: hidden; background: #111; font-family: sans-serif; touch-action: none; }
+    #hud {
+      position: fixed; top: 12px; left: 12px; color: #fff;
+      background: rgba(0,0,0,0.6); padding: 10px 14px; border-radius: 10px; font-size: 14px;
+    }
+    #signal { display: inline-block; padding: 2px 8px; border-radius: 6px; font-weight: bold; }
+    .controls {
+      position: fixed; bottom: 18px; width: 100%; display: flex; justify-content: space-between; padding: 0 18px; box-sizing: border-box;
+    }
+    .btn {
+      width: 68px; height: 68px; border-radius: 50%; border: none;
+      background: rgba(255,255,255,0.2); color: #fff; font-size: 20px; font-weight: bold;
+    }
+    .btn:active { background: rgba(255,255,255,0.45); }
+    #gameover {
+      display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.82);
+      color: #fff; flex-direction: column; align-items: center; justify-content: center; text-align: center;
+    }
+    button.restart { padding: 12px 24px; font-size: 16px; border: none; border-radius: 8px; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <div id="hud">
+    <div>Score: <span id="score">0</span> | Speed: <span id="speed">60</span> km/h</div>
+    <div>Signal: <span id="signal" style="background:green;">GREEN</span> | Police: <span id="policeStatus">Far</span></div>
+  </div>
+
+  <div class="controls">
+    <div style="display:flex; gap:12px;">
+      <button class="btn" id="leftBtn">◀</button>
+      <button class="btn" id="rightBtn">▶</button>
+    </div>
+    <div style="display:flex; gap:12px;">
+      <button class="btn" id="brakeBtn">🛑</button>
+      <button class="btn" id="boostBtn">⚡</button>
+    </div>
+  </div>
+
+  <div id="gameover">
+    <h1 id="reason">BUSTED!</h1>
+    <p>Final Score: <span id="finalScore">0</span></p>
+    <button class="restart" onclick="location.reload()">Play Again</button>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'https://unpkg.com/three@0.160.0/build/three.module.js';
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x87ceeb);
+    scene.fog = new THREE.Fog(0x87ceeb, 25, 110);
+
+    const camera = new THREE.PerspectiveCamera(65, innerWidth / innerHeight, 0.1, 200);
+    camera.position.set(0, 4.5, 9);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(innerWidth, innerHeight);
+    document.body.appendChild(renderer.domElement);
+
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x444444, 1.2));
+    const dirLight = new THREE.DirectionalLight(0xffffff, 1);
+    dirLight.position.set(10, 20, 10);
+    scene.add(dirLight);
+
+    const road = new THREE.Mesh(new THREE.BoxGeometry(10, 0.2, 220), new THREE.MeshStandardMaterial({ color: 0x2b2b2b }));
+    road.position.set(0, -0.1, -80);
+    scene.add(road);
+
+    const lanes = [-3, 0, 3];
+    const stripes = [];
+    for (let i = 0; i < 30; i++) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.05, 4), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+      m.position.set(0, 0.02, -i * 8);
+      scene.add(m);
+      stripes.push(m);
+    }
+
+    const bike = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.2, 2.4), new THREE.MeshStandardMaterial({ color: 0xff5500 }));
+    bike.position.set(0, 0.6, 2);
+    scene.add(bike);
+
+    const police = new THREE.Mesh(new THREE.BoxGeometry(1.8, 1.3, 3.6), new THREE.MeshStandardMaterial({ color: 0x1133aa }));
+    police.position.set(0, 0.65, 14);
+    scene.add(police);
+
+    const lightBulb = new THREE.Mesh(new THREE.SphereGeometry(0.7, 16, 16), new THREE.MeshBasicMaterial({ color: 0x00ff00 }));
+    lightBulb.position.set(0, 6.5, -55);
+    scene.add(lightBulb);
+
+    let laneIndex = 1;
+    let speed = 60;
+    let score = 0;
+    let isRed = false;
+    let chaseDist = 12;
+    let gameOver = false;
+
+    const setSignal = () => {
+      isRed = Math.random() < 0.35;
+      const el = document.getElementById('signal');
+      if (isRed) {
+        lightBulb.material.color.setHex(0xff0000);
+        el.textContent = 'RED';
+        el.style.background = 'red';
+      } else {
+        lightBulb.material.color.setHex(0x00ff00);
+        el.textContent = 'GREEN';
+        el.style.background = 'green';
+      }
+    };
+    setInterval(setSignal, 4500);
+
+    let holdingBoost = false, holdingBrake = false;
+    const moveLane = (d) => { laneIndex = Math.max(0, Math.min(2, laneIndex + d)); };
+    leftBtn.ontouchstart = leftBtn.onmousedown = () => moveLane(-1);
+    rightBtn.ontouchstart = rightBtn.onmousedown = () => moveLane(1);
+    boostBtn.ontouchstart = boostBtn.onmousedown = () => holdingBoost = true;
+    boostBtn.ontouchend = boostBtn.onmouseup = () => holdingBoost = false;
+    brakeBtn.ontouchstart = brakeBtn.onmousedown = () => holdingBrake = true;
+    brakeBtn.ontouchend = brakeBtn.onmouseup = () => holdingBrake = false;
+
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowLeft' || e.key === 'a') moveLane(-1);
+      if (e.key === 'ArrowRight' || e.key === 'd') moveLane(1);
+      if (e.key === 'ArrowUp' || e.key === 'w') holdingBoost = true;
+      if (e.key === 'ArrowDown' || e.key === 's') holdingBrake = true;
+    });
+    window.addEventListener('keyup', (e) => {
+      if (e.key === 'ArrowUp' || e.key === 'w') holdingBoost = false;
+      if (e.key === 'ArrowDown' || e.key === 's') holdingBrake = false;
+    });
+
+    function endGame(reason) {
+      gameOver = true;
+      document.getElementById('reason').textContent = reason;
+      document.getElementById('finalScore').textContent = Math.floor(score);
+      document.getElementById('gameover').style.display = 'flex';
+    }
+
+    function animate() {
+      if (gameOver) return;
+      requestAnimationFrame(animate);
+
+      if (holdingBoost) speed = Math.min(115, speed + 1.2);
+      else if (holdingBrake) speed = Math.max(0, speed - 2.2);
+      else speed += (60 - speed) * 0.03;
+
+      const moveZ = speed * 0.014;
+      stripes.forEach(s => {
+        s.position.z += moveZ;
+        if (s.position.z > 12) s.position.z -= 240;
+      });
+
+      lightBulb.position.z += moveZ;
+      if (lightBulb.position.z > 4) {
+        if (isRed && speed > 10) {
+          chaseDist -= 5.5;
+          alertIfNeeded('RED LIGHT VIOLATION! Police chasing!');
+        } else if (!isRed) {
+          chaseDist = Math.min(14, chaseDist + 1.2);
+        }
+        lightBulb.position.z = -65;
+        setSignal();
+      }
+
+      if (speed > 95) chaseDist -= 0.06;
+
+      bike.position.x += (lanes[laneIndex] - bike.position.x) * 0.18;
+      police.position.x += (bike.position.x - police.position.x) * 0.08;
+      police.position.z = bike.position.z + Math.max(2.6, chaseDist);
+
+      camera.position.x += (bike.position.x * 0.7 - camera.position.x) * 0.1;
+      camera.lookAt(bike.position.x, 1.2, -8);
+
+      score += speed * 0.02;
+      document.getElementById('score').textContent = Math.floor(score);
+      document.getElementById('speed').textContent = Math.floor(speed);
+      document.getElementById('policeStatus').textContent = chaseDist < 5 ? '🚨 VERY CLOSE!' : 'Chasing';
+
+      if (chaseDist <= 2.8) {
+        endGame('BUSTED! Traffic Police caught your bike!');
+      }
+
+      renderer.render(scene, camera);
+    }
+
+    function alertIfNeeded(msg) {
+      document.getElementById('policeStatus').textContent = msg;
+    }
+
+    animate();
+  </script>
+</body>
+</html>
